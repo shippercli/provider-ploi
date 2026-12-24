@@ -31,6 +31,9 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
 
     private int $lastSiteId = 0;
 
+    /** A site created by this apply that does not carry its ownership marker yet. */
+    private ?int $unmarkedSiteId = null;
+
     /** @var array<string, string> */
     private array $generatedEnvironment = [];
 
@@ -295,6 +298,7 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
         $this->lastError = '';
         $this->generatedEnvironment = [];
         $this->configurationApplied = false;
+        $this->unmarkedSiteId = null;
         $serverId = 0;
 
         try {
@@ -342,6 +346,7 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
                 }
 
                 $siteId = (int) $responseData->id;
+                $this->unmarkedSiteId = $siteId;
                 $site = $server->sites($siteId);
             } else {
                 if (! \property_exists($existingSite, 'id')) {
@@ -420,6 +425,21 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             $this->lastError = 'Deployment error: '.$e->getMessage().' (Type: '.\get_class($e).')';
 
             return false;
+        } finally {
+            if ($this->unmarkedSiteId !== null) {
+                $this->markPartialSite($project, $profile, $serverId, $this->unmarkedSiteId);
+            }
+        }
+    }
+
+    /** Without the marker, neither a corrected apply nor destroy could manage the site this run created. */
+    private function markPartialSite(object $project, object $profile, int $serverId, int $siteId): void
+    {
+        $this->generatedEnvironment = ['SHIPPERCLI_OWNERSHIP' => $this->siteOwnershipMarker($project, $profile)];
+        try {
+            $this->deliverDatabaseEnvironment($this->getClient()->server($serverId), $siteId);
+        } catch (\Throwable) {
+            $this->lastError .= " Ploi site {$siteId} was created without an ownership marker; inspect it in Ploi before retrying.";
         }
     }
 
@@ -661,6 +681,7 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
                     throw new \RuntimeException('Connection readback mismatch.');
                 }
             }
+            $this->unmarkedSiteId = null;
         } catch (\Throwable) {
             throw new \RuntimeException('Ploi did not confirm storage of the created database connection; provisioning stopped.');
         }
@@ -933,7 +954,7 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
                     throw new \RuntimeException('Environment readback mismatch.');
                 }
             }
-
+            $this->unmarkedSiteId = null;
 
             return ['success' => true, 'message' => 'Environment variables configured successfully'];
         } catch (\Throwable $exception) {
