@@ -28,9 +28,22 @@ configuration. Validation rejects a project that configures unsupported fields
 instead of silently ignoring them.
 
 Queue workers, cron jobs, and daemons are created idempotently during
-post-apply. Cron and daemon commands carry a Shipper marker so they can be
-recognized on subsequent applies; queue workers are matched by their complete
-provider configuration. Existing unrelated Ploi workloads are never removed.
+post-apply. Cron, daemon and network-rule records belong to the whole server, so
+each carries a marker, `shippercli-managed-<scope>-<name>`. The scope is the first
+16 hexadecimal characters of the SHA-256 hash of the JSON-encoded
+`[project, profile, domain]` array, so profiles, projects and pull request
+previews sharing a server never reconcile each other's records. Records without
+that marker are left alone.
+
+Earlier releases wrote `shippercli-managed-<project>-<profile>-<name>`, which
+could match another profile such as `prod` and `prod-eu`. Apply replaces and
+destroy removes such a record only if it equals the currently configured command,
+or the rule name and port. Change or remove a workload in a separate deployment
+after upgrading; otherwise delete the old record in Ploi yourself.
+
+Queue workers belong to a site. When a project declares `queues`, the complete
+worker list of the managed site is reconciled, and workers missing from the
+configuration are removed, including ones added in Ploi by hand.
 
 Ploi accepts `site_id` when a database is created but does not publish an API
 operation for attaching an already-existing database to a different site. If a
