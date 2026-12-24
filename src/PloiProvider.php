@@ -510,9 +510,14 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
     private function parseCompleteEnvironment(string $content): array
     {
         $probe = '__SHIPPER_ENV_END_'.\bin2hex(\random_bytes(16));
-        $values = \Dotenv\Dotenv::parse($content."\n".$probe."=1\n");
+        try {
+            $values = \Dotenv\Dotenv::parse($content."\n".$probe."=1\n");
+        } catch (\Dotenv\Exception\ExceptionInterface) {
+            // The parser quotes the offending value in its message.
+            $values = [];
+        }
         if (($values[$probe] ?? null) !== '1') {
-            throw new \RuntimeException('Application environment input is incomplete.');
+            throw new \RuntimeException('Application environment input is incomplete or malformed.');
         }
         unset($values[$probe]);
         return $values;
