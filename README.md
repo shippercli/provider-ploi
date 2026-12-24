@@ -56,6 +56,11 @@ shipper --version
 
 ## Server lifecycle config
 
+Every `${VARIABLE}` in the domain, branch, repository name and created server name
+must be set when planning or applying. An unresolved one blocks the plan and
+apply before any Ploi request. `shipper validate` accepts it, because it also
+checks preview profiles outside pull request jobs.
+
 Set `repository.provider` and `repository.name` to the Git provider connected to Ploi and the repository you want to deploy.
 
 Existing server:

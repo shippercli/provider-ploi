@@ -213,9 +213,9 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
         $repoProvider = \is_string($repository['provider'] ?? null) ? $repository['provider'] : 'unknown';
         $repoName = \is_string($repository['name'] ?? null) ? $repository['name'] : 'unknown';
 
-        $blocked = null;
+        $blocked = $this->unresolvedTarget($project, $profile);
         $siteIdForPlan = null;
-        if ($serverId !== null) {
+        if ($blocked === null && $serverId !== null) {
             try {
                 $siteForPlan = null;
                 foreach ($this->siteInventory($this->getClient()->server((int) $serverId)->sites()) as $candidate) {
@@ -296,6 +296,12 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
         $this->generatedEnvironment = [];
         $this->configurationApplied = false;
         $serverId = 0;
+        $unresolved = $this->unresolvedTarget($project, $profile);
+        if ($unresolved !== null) {
+            $this->lastError = $unresolved;
+
+            return false;
+        }
 
         try {
             $this->assertUniqueResolvedDatabaseNames($project, $profile);
@@ -2173,6 +2179,26 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
         }
 
         return $this->serverLifecycleClient;
+    }
+
+    /**
+     * Not part of validate(): "shipper validate" checks preview profiles without their pull request variables.
+     */
+    private function unresolvedTarget(object $project, object $profile): ?string
+    {
+        $values = [
+            'domain' => $this->profileValue($profile, 'domain'),
+            'branch' => $this->profileBranch($profile),
+            'repository name' => $this->projectRepository($project)['name'] ?? null,
+            'server name' => $this->extractServerLifecycle($profile)['spec']['name'] ?? null,
+        ];
+        foreach ($values as $setting => $value) {
+            if (\is_string($value) && \preg_match('/\$\{([A-Z_][A-Z0-9_]*)\}/', $value, $matches) === 1) {
+                return "The Ploi {$setting} contains the unresolved environment variable {$matches[1]}.";
+            }
+        }
+
+        return null;
     }
 
     /**
