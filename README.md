@@ -95,14 +95,14 @@ projects:
       name: acme/api
     profiles:
       preview:
-        domain: "preview.example.com"
+        domain: "pr-${GITHUB_PR_NUMBER}.example.com"
         infrastructure:
           server:
             mode: create
             cleanup: destroy
             ttl: 72h
             spec:
-              name: "api-pr-${PR_NUMBER}"
+              name: "api-pr-${GITHUB_PR_NUMBER}"
               credential: "42"
               region: "fra1"
               plan: "vc2-1c-2gb"
@@ -112,6 +112,15 @@ projects:
 `credential`, `region`, and `plan` are required for create mode.
 
 Created servers are marked as Shipper-managed using a deterministic managed name based on project, profile, and configured server name. Cleanup only deletes servers that match that managed identity.
+
+Give each preview its own server by including `${GITHUB_PR_NUMBER}` in `spec.name`.
+Previews that resolve to the same name share one server. With `cleanup: destroy`,
+destroy removes the profile's site and then deletes the server only if no other
+site or database remains. Otherwise it reports failure and keeps the server.
+`ttl` is accepted but not enforced; nothing expires a server automatically.
+Orphan cleanup deletes preview sites on one shared server. It cannot find servers
+whose name depends on `${GITHUB_PR_NUMBER}`, so run destroy when the pull request
+closes.
 
 ## Database connection environments
 
@@ -154,7 +163,7 @@ ploi:
 The resolved database name, project, and profile must all match. The read-only
 plan calls out each adoption. Adoption is then persisted as a site environment
 marker. Destroy refuses to remove a site with an attached adopted database.
-Managed-server destroy also checks for any remaining database before deleting the server.
+Managed-server destroy also checks for any remaining database or site before deleting the server.
 Destroy only deletes databases
 marked as created for that exact project/profile/name. Older installs without
 database lifecycle markers fail closed during destroy; review the database

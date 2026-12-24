@@ -409,10 +409,10 @@ test('provider package deletes managed created server on destroy cleanup', funct
     ]);
 
     $listResource->shouldReceive('page')->with(1, 50)->twice()->andReturn($listResponse);
-    $siteCollection->shouldReceive('page')->with(1, 50)->times(3)->andReturn($siteListResponse);
+    $siteCollection->shouldReceive('page')->with(1, 50)->times(4)->andReturn($siteListResponse);
     $databaseCollection->shouldReceive('page')->with(1, 50)->times(3)->andReturn($databaseListResponse);
     $siteResource->shouldReceive('delete')->once()->andReturn($siteDeleteResponse);
-    $serverResource->shouldReceive('sites')->withNoArgs()->times(3)->andReturn($siteCollection);
+    $serverResource->shouldReceive('sites')->withNoArgs()->times(4)->andReturn($siteCollection);
     $serverResource->shouldReceive('databases')->withNoArgs()->times(3)->andReturn($databaseCollection);
     $serverResource->shouldReceive('sites')->with(55)->once()->andReturn($siteResource);
     $serverResource->shouldReceive('delete')->once()->andReturn($deleteResponse);
