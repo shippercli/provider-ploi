@@ -36,6 +36,9 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
 
     private bool $configurationApplied = false;
 
+    /** Pull request number of the preview site being removed by orphan cleanup. */
+    private ?string $previewNumber = null;
+
     /** @param array<string, mixed> $config */
     public function __construct(array $config = [], ?ServerLifecycleClientInterface $serverLifecycleClient = null)
     {
@@ -755,7 +758,38 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
     {
         $serverId = $this->resolveServerIdForProfile($project, $profile);
 
-        return $serverId > 0 && $this->deleteSiteAndDatabases($project, $profile, $serverId, $siteId);
+        if ($serverId <= 0) {
+            return false;
+        }
+
+        try {
+            $this->previewNumber = $this->previewNumberForSite($profile, $serverId, $siteId);
+
+            return $this->deleteSiteAndDatabases($project, $profile, $serverId, $siteId);
+        } finally {
+            $this->previewNumber = null;
+        }
+    }
+
+    /**
+     * Orphan cleanup runs without GITHUB_PR_NUMBER, so recover it from the domain the site was deployed with.
+     */
+    private function previewNumberForSite(object $profile, int $serverId, int $siteId): ?string
+    {
+        $placeholder = '${GITHUB_PR_NUMBER}';
+        $template = $this->profileDomain($profile);
+        if (\substr_count($template, $placeholder) !== 1) {
+            return null;
+        }
+
+        $pattern = '/\A'.\str_replace(\preg_quote($placeholder, '/'), '([1-9][0-9]*)', \preg_quote($template, '/')).'\z/i';
+        foreach ($this->siteInventory($this->getClient()->server($serverId)->sites()) as $site) {
+            if ($site->id === $siteId && \preg_match($pattern, $site->domain, $matches) === 1) {
+                return $matches[1];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -2413,6 +2447,10 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
     {
         $name = \str_replace('${PROJECT_NAME}', $projectName, $name);
         $name = \str_replace('${PROFILE}', $profileName, $name);
+
+        if ($this->previewNumber !== null) {
+            $name = \str_replace('${GITHUB_PR_NUMBER}', $this->previewNumber, $name);
+        }
 
         $missingVariables = [];
 

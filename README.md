@@ -176,6 +176,11 @@ does not automatically adopt unmarked sites. Preserve the marker in any custom
 environment-management automation. If deployment fails before the marker is
 persisted, inspect the partially created site before retrying or removing it.
 
+Orphaned preview cleanup runs without `GITHUB_PR_NUMBER`. The provider takes the
+number from the site's domain, using the preview profile's `domain` template, to
+resolve database names such as `shop_${GITHUB_PR_NUMBER}`. Other variables in a
+database name must still be set. Otherwise that site and its databases are kept.
+
 Database cleanup also requires Ploi's returned `site.id` to match the deployment
 site. Missing or different associations block deletion. A database deletion
 failure preserves the site so its connection details remain available.
