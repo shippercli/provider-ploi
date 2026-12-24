@@ -255,6 +255,7 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             $actions[] = "Create or find database: {$dbName} (user: {$dbUser}, type: ".$this->databaseValue($database, 'type').')';
         }
 
+        $actions = [...$actions, ...$this->configurationActions($project, $profile)];
         $actions[] = 'Deploy site via Ploi API';
         $actions[] = 'Run deployment script';
 
@@ -288,6 +289,57 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             'actions' => $blocked === null ? $actions : ['BLOCKED: '.$blocked],
             'note' => $blocked === null ? $note : 'No deployment actions are authorized by this plan.',
         ];
+    }
+
+    /**
+     * Configuration written by postApply(). Values may be secret, so only names and domains are listed.
+     *
+     * @return list<string>
+     */
+    private function configurationActions(object $project, object $profile): array
+    {
+        $actions = [];
+        $aliases = \method_exists($profile, 'aliases') ? $profile->aliases() : [];
+        $aliases = \is_array($aliases) ? \array_filter($aliases, '\is_string') : [];
+        if ($aliases !== []) {
+            $actions[] = 'Add missing domain aliases: '.\implode(', ', $aliases);
+        }
+
+        $profileScript = \method_exists($profile, 'deployScript') ? $profile->deployScript() : null;
+        $projectScript = \method_exists($project, 'deployScript') ? $project->deployScript() : null;
+        if ((\is_string($profileScript) && $profileScript !== '') || (\is_string($projectScript) && $projectScript !== '')) {
+            $actions[] = 'Update deployment script';
+        }
+
+        $variables = \array_keys($this->configuredEnvironment($project, $profile));
+        if ($variables !== []) {
+            \sort($variables);
+            $actions[] = 'Set environment variables: '.\implode(', ', $variables);
+        }
+
+        $ssl = \method_exists($project, 'ssl') ? $project->ssl() : null;
+        if (\is_object($ssl) && \method_exists($ssl, 'enabled') && $ssl->enabled()) {
+            $actions[] = 'Ensure SSL certificate for: '.$this->profileDomain($profile);
+        }
+
+        $phpVersion = \method_exists($project, 'phpVersion') ? $project->phpVersion() : '';
+        if (\is_string($phpVersion) && $phpVersion !== '') {
+            $actions[] = 'Set PHP version: '.$phpVersion;
+        }
+
+        $nginxConfig = \method_exists($project, 'nginxConfig') ? $project->nginxConfig() : '';
+        if (\is_string($nginxConfig) && $nginxConfig !== '') {
+            $actions[] = 'Replace NGINX configuration';
+        }
+
+        $redirects = \method_exists($project, 'redirects') ? $project->redirects() : [];
+        foreach (\is_array($redirects) ? $redirects : [] as $redirect) {
+            if (\is_object($redirect) && $this->redirectEnabled($redirect)) {
+                $actions[] = 'Create or reuse redirect: '.$redirect->from().' -> '.$redirect->to();
+            }
+        }
+
+        return $actions;
     }
 
     public function apply(object $project, object $profile): bool

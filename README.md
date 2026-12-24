@@ -27,6 +27,15 @@ and conflicting existing redirects are reported instead of modifying unmanaged
 configuration. Validation rejects a project that configures unsupported fields
 instead of silently ignoring them.
 
+`shipper plan` lists each configured alias, environment variable name, certificate,
+PHP version, NGINX replacement and redirect. Environment values, deployment scripts
+and NGINX content are never printed.
+
+`deployment_timeout` in the provider configuration sets how many seconds to wait
+for a deployment and for a new server to become ready; the default is 60.
+`server_ready_poll_interval` sets the seconds between server checks; the default
+is 5.
+
 Queue workers, cron jobs, and daemons are created idempotently during
 post-apply. Cron and daemon commands carry a Shipper marker so they can be
 recognized on subsequent applies; queue workers are matched by their complete
