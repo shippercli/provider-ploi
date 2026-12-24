@@ -173,8 +173,10 @@ Existing installations created before this marker was introduced fail closed.
 Review the site's identity, project/profile scope, and all attached databases
 before explicitly recording the marker in its environment through Ploi. Shipper
 does not automatically adopt unmarked sites. Preserve the marker in any custom
-environment-management automation. If deployment fails before the marker is
-persisted, inspect the partially created site before retrying or removing it.
+environment-management automation. If the first deployment fails after creating
+the site, for example because the repository was rejected, the provider still
+records the marker so a corrected apply or destroy can continue. If that also
+fails, the error names the site; inspect it before retrying or removing it.
 
 Database cleanup also requires Ploi's returned `site.id` to match the deployment
 site. Missing or different associations block deletion. A database deletion
