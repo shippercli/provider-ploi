@@ -654,7 +654,7 @@ test('provider package reconciles network rules with the core fromIp value', fun
     $networkRules->shouldReceive('page')->with(1, 50)->once()->andReturn($response);
     $networkRules->shouldReceive('create')
         ->once()
-        ->with('http [shippercli-managed-api-preview-http]', 8080, 'tcp', '203.0.113.0/24', 'allow');
+        ->with('http [shippercli-managed-a471c47078b116ed-http]', 8080, 'tcp', '203.0.113.0/24', 'allow');
     $server->shouldReceive('networkRules')->withNoArgs()->once()->andReturn($networkRules);
     $client->shouldReceive('server')->with(123)->once()->andReturn($server);
 
@@ -1394,11 +1394,11 @@ test('workload reconciliation removes stale marked cron jobs and daemons', funct
     $cronResponse = m::mock(Response::class);
     $daemonResponse = m::mock(Response::class);
     $cronResponse->shouldReceive('getJson')->once()->andReturn((object) [
-        'data' => [(object) ['id' => 11, 'command' => 'php artisan schedule:run # shippercli-managed-api-preview-old']],
+        'data' => [(object) ['id' => 11, 'command' => 'php artisan schedule:run # shippercli-managed-a471c47078b116ed-old']],
         'meta' => (object) ['last_page' => 1],
     ]);
     $daemonResponse->shouldReceive('getJson')->once()->andReturn((object) [
-        'data' => [(object) ['id' => 12, 'command' => 'php artisan horizon # shippercli-managed-api-preview-old']],
+        'data' => [(object) ['id' => 12, 'command' => 'php artisan horizon # shippercli-managed-a471c47078b116ed-old']],
         'meta' => (object) ['last_page' => 1],
     ]);
     $cronResource->shouldReceive('page')->with(1, 50)->once()->andReturn($cronResponse);

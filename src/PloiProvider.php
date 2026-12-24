@@ -266,6 +266,12 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             }
         }
 
+        foreach ($this->configuredNetworkRules($project) as $name => $rule) {
+            if (\is_object($rule) && (! \method_exists($rule, 'enabled') || (bool) $rule->enabled())) {
+                $actions[] = 'Create or reuse network rule: '.(string) $name;
+            }
+        }
+
         $note = $server !== null && ($server['mode'] ?? null) === 'create'
             ? 'This may provision a new Ploi server and create a real deployment.'
             : 'This will create a real deployment on Ploi server '.$serverId;
@@ -1097,7 +1103,7 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
     /** @return array{success: bool, message: string} */
     protected function applyNetworkRules(object $project, object $profile): array
     {
-        if (! $this->workloadSectionDeclared($project, 'networkRules')) {
+        if (! $this->networkRulesDeclared($project)) {
             return ['success' => true, 'message' => 'No network rules to configure'];
         }
 
@@ -1106,7 +1112,8 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             $server = $this->getClient()->server($this->lastServerId);
             $resource = $server->networkRules();
             $existing = $this->paginatedData($resource);
-            $prefix = $this->networkRuleMarkerPrefix($project, $profile);
+            $domain = $this->profileDomain($profile);
+            $prefix = $this->networkRuleMarkerPrefix($project, $profile, $domain);
             $handled = [];
 
             foreach ($rules as $name => $rule) {
@@ -1114,9 +1121,10 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
                     continue;
                 }
 
-                $marker = $this->networkRuleMarker($project, $profile, (string) $name);
+                $marker = $prefix.$this->workloadSlug((string) $name);
                 $handled[$marker] = true;
-                $matches = \array_values(\array_filter($existing, fn (object $existingRule): bool => $this->networkRuleHasMarker($existingRule, $marker)));
+                $matches = \array_values(\array_filter($existing, fn (object $existingRule): bool => $this->networkRuleHasMarker($existingRule, $marker)
+                    || $this->isLegacyNetworkRule($existingRule, $rule, $project, $profile, (string) $name)));
                 $enabled = ! \method_exists($rule, 'enabled') || (bool) $rule->enabled();
                 if (! $enabled) {
                     foreach ($matches as $existingRule) {
@@ -1263,13 +1271,17 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             $server = $this->getClient()->server($this->lastServerId);
             $resource = $server->cronjobs();
             $existing = $this->paginatedData($resource);
-            $prefix = $this->workloadMarkerPrefix($project, $profile);
+            $domain = $this->profileDomain($profile);
+            $prefix = $this->workloadMarkerPrefix($project, $profile, $domain);
             $handledMarkers = [];
             $cron = $this->configuredWorkloads($project, 'cron');
             foreach ($cron as $name => $job) {
-                $marker = $this->workloadMarker($project, $profile, (string) $name);
+                $marker = $prefix.$this->workloadSlug((string) $name);
                 $handledMarkers[$marker] = true;
-                $matches = \array_values(\array_filter($existing, fn (object $existingJob): bool => $this->extractWorkloadMarker($existingJob->command ?? null, $prefix) === $marker));
+                $command = \str_replace('{site}', $domain, $this->workloadString($job, 'command'));
+                $legacyCommand = \rtrim($command).$this->legacyWorkloadMarker($project, $profile, (string) $name);
+                $matches = \array_values(\array_filter($existing, fn (object $existingJob): bool => $this->extractWorkloadMarker($existingJob->command ?? null, $prefix) === $marker
+                    || ($existingJob->command ?? null) === $legacyCommand));
 
                 if (! $this->workloadEnabled($job)) {
                     foreach ($matches as $existingJob) {
@@ -1278,7 +1290,6 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
                     continue;
                 }
 
-                $command = \str_replace('{site}', $this->profileDomain($profile), $this->workloadString($job, 'command'));
                 $managedCommand = \rtrim($command).$marker;
                 $frequency = $this->workloadString($job, 'frequency', 'daily');
                 $user = $this->workloadString($job, 'user', 'ploi');
@@ -1332,13 +1343,17 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             $server = $this->getClient()->server($this->lastServerId);
             $resource = $server->daemons();
             $existing = $this->paginatedData($resource);
-            $prefix = $this->workloadMarkerPrefix($project, $profile);
+            $domain = $this->profileDomain($profile);
+            $prefix = $this->workloadMarkerPrefix($project, $profile, $domain);
             $handledMarkers = [];
             $daemons = $this->configuredWorkloads($project, 'daemons');
             foreach ($daemons as $name => $daemon) {
-                $marker = $this->workloadMarker($project, $profile, (string) $name);
+                $marker = $prefix.$this->workloadSlug((string) $name);
                 $handledMarkers[$marker] = true;
-                $matches = \array_values(\array_filter($existing, fn (object $existingDaemon): bool => $this->extractWorkloadMarker($existingDaemon->command ?? null, $prefix) === $marker));
+                $command = \str_replace('{site}', $domain, $this->workloadString($daemon, 'command'));
+                $legacyCommand = \rtrim($command).$this->legacyWorkloadMarker($project, $profile, (string) $name);
+                $matches = \array_values(\array_filter($existing, fn (object $existingDaemon): bool => $this->extractWorkloadMarker($existingDaemon->command ?? null, $prefix) === $marker
+                    || ($existingDaemon->command ?? null) === $legacyCommand));
 
                 if (! $this->workloadEnabled($daemon)) {
                     foreach ($matches as $existingDaemon) {
@@ -1347,9 +1362,8 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
                     continue;
                 }
 
-                $command = \str_replace('{site}', $this->profileDomain($profile), $this->workloadString($daemon, 'command'));
                 $managedCommand = \rtrim($command).$marker;
-                $directory = \str_replace('{site}', $this->profileDomain($profile), $this->workloadString($daemon, 'directory'));
+                $directory = \str_replace('{site}', $domain, $this->workloadString($daemon, 'directory'));
                 $user = $this->workloadString($daemon, 'user', 'ploi');
                 $processes = $this->workloadInt($daemon, 'processes', 1);
                 $matchingDaemon = null;
@@ -1454,14 +1468,28 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             : $default;
     }
 
-    private function workloadMarker(object $project, object $profile, string $name): string
+    /** Hashing the exact identity keeps "app"/"prod" apart from "app"/"prod-eu", and one preview apart from the next. */
+    private function workloadMarkerPrefix(object $project, object $profile, string $domain): string
     {
-        return $this->workloadMarkerPrefix($project, $profile).$this->slugify($name);
+        return ' # '.$this->networkRuleMarkerPrefix($project, $profile, $domain);
     }
 
-    private function workloadMarkerPrefix(object $project, object $profile): string
+    /** Marker written before the site was part of the scope; ambiguous, so callers must also compare the command. */
+    private function legacyWorkloadMarker(object $project, object $profile, string $name): string
     {
-        return ' # shippercli-managed-'.$this->slugify($this->projectName($project)).'-'.$this->slugify($this->profileName($profile)).'-';
+        return ' # '.$this->legacyMarker($project, $profile, $name);
+    }
+
+    private function legacyMarker(object $project, object $profile, string $name): string
+    {
+        return 'shippercli-managed-'.$this->slugify($this->projectName($project)).'-'.$this->slugify($this->profileName($profile)).'-'.$this->slugify($name);
+    }
+
+    private function workloadSlug(string $name): string
+    {
+        $slug = $this->slugify($name);
+
+        return $slug === $name ? $slug : $slug.'-'.\substr(\hash('sha256', $name), 0, 8);
     }
 
     private function extractWorkloadMarker(mixed $command, string $prefix): ?string
@@ -1478,16 +1506,31 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
         return $prefix.$matches[1];
     }
 
-    private function removeManagedWorkloads(object $server, object $project, object $profile): void
+    private function removeManagedWorkloads(object $server, object $project, object $profile, int $siteId): void
     {
-        $prefix = $this->workloadMarkerPrefix($project, $profile);
-        foreach (['cronjobs' => 'cron', 'daemons' => 'daemons'] as $method => $configurationMethod) {
-            if (! $this->workloadSectionDeclared($project, $configurationMethod)) {
-                continue;
+        $sections = \array_filter(['cronjobs' => 'cron', 'daemons' => 'daemons'], fn (string $section): bool => $this->workloadSectionDeclared($project, $section));
+        if ($sections === [] && ! $this->networkRulesDeclared($project)) {
+            return;
+        }
+
+        // Orphan cleanup only has the profile's domain template, so scope by the observed site.
+        $domain = $this->profileDomain($profile);
+        foreach ($this->siteInventory($server->sites()) as $site) {
+            if ($site->id === $siteId) {
+                $domain = $site->domain;
+            }
+        }
+        $prefix = $this->workloadMarkerPrefix($project, $profile, $domain);
+        foreach ($sections as $method => $configurationMethod) {
+            $legacyCommands = [];
+            foreach ($this->configuredWorkloads($project, $configurationMethod) as $name => $workload) {
+                $command = \str_replace('{site}', $domain, $this->workloadString($workload, 'command'));
+                $legacyCommands[] = \rtrim($command).$this->legacyWorkloadMarker($project, $profile, (string) $name);
             }
             $resource = $server->{$method}();
             foreach ($this->paginatedData($resource) as $workload) {
-                if ($this->extractWorkloadMarker($workload->command ?? null, $prefix) === null) {
+                if ($this->extractWorkloadMarker($workload->command ?? null, $prefix) === null
+                    && ! \in_array($workload->command ?? null, $legacyCommands, true)) {
                     continue;
                 }
                 if (! \property_exists($workload, 'id') || ! \is_numeric($workload->id)) {
@@ -1497,16 +1540,26 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             }
         }
 
-        if ($this->workloadSectionDeclared($project, 'networkRules')) {
+        if ($this->networkRulesDeclared($project)) {
             $networkRules = $server->networkRules();
-            $networkPrefix = $this->networkRuleMarkerPrefix($project, $profile);
+            $networkPrefix = $this->networkRuleMarkerPrefix($project, $profile, $domain);
             foreach ($this->paginatedData($networkRules) as $rule) {
-                if ($this->networkRuleMarkerFromName($rule->name ?? null, $networkPrefix) === null) {
+                $legacy = false;
+                foreach ($this->configuredNetworkRules($project) as $name => $configured) {
+                    $legacy = $legacy || (\is_object($configured) && $this->isLegacyNetworkRule($rule, $configured, $project, $profile, (string) $name));
+                }
+                if (! $legacy && $this->networkRuleMarkerFromName($rule->name ?? null, $networkPrefix) === null) {
                     continue;
                 }
                 $this->deleteNetworkRule($server, $rule);
             }
         }
+    }
+
+    /** Shipper CLI validates network rules but does not report them as a declared section. */
+    private function networkRulesDeclared(object $project): bool
+    {
+        return $this->configuredNetworkRules($project) !== [] || $this->workloadSectionDeclared($project, 'networkRules');
     }
 
     /** @return array<string, mixed> */
@@ -1517,14 +1570,17 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
         return \is_array($rules) ? $rules : [];
     }
 
-    private function networkRuleMarker(object $project, object $profile, string $name): string
+    private function networkRuleMarkerPrefix(object $project, object $profile, string $domain): string
     {
-        return $this->networkRuleMarkerPrefix($project, $profile).$this->slugify($name);
+        $scope = \json_encode([$this->projectName($project), $this->profileName($profile), \strtolower($domain)], JSON_THROW_ON_ERROR);
+
+        return 'shippercli-managed-'.\substr(\hash('sha256', $scope), 0, 16).'-';
     }
 
-    private function networkRuleMarkerPrefix(object $project, object $profile): string
+    private function isLegacyNetworkRule(object $existing, object $rule, object $project, object $profile, string $name): bool
     {
-        return 'shippercli-managed-'.$this->slugify($this->projectName($project)).'-'.$this->slugify($this->profileName($profile)).'-';
+        return ($existing->name ?? null) === $this->networkRuleName($rule, $this->legacyMarker($project, $profile, $name))
+            && (int) ($existing->port ?? 0) === (int) $rule->port();
     }
 
     private function networkRuleName(object $rule, string $marker): string
@@ -1985,7 +2041,7 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
         }
 
         try {
-            $this->removeManagedWorkloads($server, $project, $profile);
+            $this->removeManagedWorkloads($server, $project, $profile, $siteId);
             foreach ($this->databaseInventory($server->databases()) as $database) {
                 if ((string) ($database->site->id ?? '') === (string) $siteId) {
                     throw new \RuntimeException('A database is still attached to the Ploi site.');
