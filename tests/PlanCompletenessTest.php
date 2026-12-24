@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use ShipperCli\ProviderPloi\Tests\FakePloiApi;
+use function ShipperCli\ProviderPloi\Tests\ploiFixture;
+
 require_once __DIR__.'/FakePloiApi.php';
 
 test('the plan names every configuration apply changes without exposing values', function (): void {
