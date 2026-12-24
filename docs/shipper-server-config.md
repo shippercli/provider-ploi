@@ -49,7 +49,7 @@ projects:
             cleanup: destroy
             ttl: 72h
             spec:
-              name: "api-pr-${PR_NUMBER}"
+              name: "api-pr-${GITHUB_PR_NUMBER}"
               region: "eu-west"
               size: "small"
               php_version: "8.3"
@@ -105,7 +105,7 @@ If Ploi metadata fields are limited, use a deterministic naming convention plus 
 2. `mode: create` requires `spec.name`
 3. `cleanup` is invalid for existing servers unless explicitly ignored
 4. `destroy` must only be allowed for Shipper-managed servers
-5. `ttl` only applies to created servers
+5. `ttl` only applies to created servers; it is currently accepted but not enforced
 
 ## Recommended MVP
 
@@ -153,7 +153,7 @@ projects:
             cleanup: destroy
             ttl: 72h
             spec:
-              name: "api-pr-${PR_NUMBER}"
+              name: "api-pr-${GITHUB_PR_NUMBER}"
               credential: "42"
               region: "fra1"
               plan: "vc2-1c-2gb"

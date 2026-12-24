@@ -1886,6 +1886,11 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
 
                 return false;
             }
+            if ($this->siteInventory($serverClient->sites()) !== []) {
+                $this->lastError = 'Refusing to destroy Ploi server while other sites remain.';
+
+                return false;
+            }
 
             $this->getServerLifecycleClient()->delete($serverId);
 
