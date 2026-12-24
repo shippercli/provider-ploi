@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace ShipperCli\ProviderPloi\Tests;
+
 use GuzzleHttp\Client;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
@@ -52,7 +54,7 @@ final class FakePloiApi
     {
         $provider = new PloiProvider($config + ['api_key' => 'token', 'server_id' => '1']);
         $http = new Client(['base_uri' => 'https://ploi.test/api/', 'handler' => $this->handle(...)]);
-        (new ReflectionProperty(PloiProvider::class, 'client'))->setValue($provider, new PloiApiClient('token', $http));
+        (new \ReflectionProperty(PloiProvider::class, 'client'))->setValue($provider, new PloiApiClient('token', $http));
 
         return $provider;
     }
