@@ -2182,9 +2182,6 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
     }
 
     /**
-     * @param array{mode:string,id?:mixed,cleanup?:mixed,ttl?:mixed,spec?:array<string,mixed>} $server
-     */
-    /**
      * Not part of validate(): "shipper validate" checks preview profiles without their pull request variables.
      */
     private function unresolvedTarget(object $project, object $profile): ?string
@@ -2204,6 +2201,9 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
         return null;
     }
 
+    /**
+     * @param array{mode:string,id?:mixed,cleanup?:mixed,ttl?:mixed,spec?:array<string,mixed>} $server
+     */
     private function displayServerName(array $server): string
     {
         $name = $server['spec']['name'] ?? 'unnamed-server';
