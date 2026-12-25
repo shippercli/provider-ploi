@@ -1918,76 +1918,79 @@ test('apply refuses an unmanaged or differently scoped Ploi site before mutation
 })->with(['', 'APP_ENV=production', 'SHIPPERCLI_OWNERSHIP='.hash('sha256', json_encode(['other', 'preview'], JSON_THROW_ON_ERROR))]);
 
 /** An in-memory Ploi site 55 that owns "old" and "main", adopted "shared", next to databases it does not own. */
-final class PloiReconciliationApi
+function ploiReconciliationApi(): object
 {
-    /** @var array<int, array{string, int}> */
-    public array $databases = [1 => ['main', 55], 2 => ['old', 55], 3 => ['elsewhere', 56]];
-
-    public string $environment;
-
-    /** @var list<string> */
-    public array $calls = [];
-
-    public bool $siteDeleted = false;
-
-    public function __construct()
+    return new class
     {
-        $this->environment = "DB_HOST=127.0.0.1\nDB_DATABASE=main\nDB_USERNAME=api\nDB_PASSWORD=secret\n"
-            .'SHIPPERCLI_OWNERSHIP='.hash('sha256', json_encode(['api', 'production'], JSON_THROW_ON_ERROR));
-        foreach (['main', 'old', 'elsewhere'] as $name) {
-            $this->environment .= "\n".self::key($name).'=created:'.hash('sha256', json_encode(['api', 'production', $name], JSON_THROW_ON_ERROR));
-        }
-    }
+        /** @var array<int, array{string, int}> */
+        public array $databases = [1 => ['main', 55], 2 => ['old', 55], 3 => ['elsewhere', 56]];
 
-    public static function key(string $name): string
-    {
-        return 'SHIPPERCLI_DATABASE_'.strtoupper(substr(hash('sha256', $name), 0, 24));
-    }
+        public string $environment;
 
-    public function __invoke(\Psr\Http\Message\RequestInterface $request): \GuzzleHttp\Promise\PromiseInterface
-    {
-        $method = $request->getMethod();
-        $path = (string) preg_replace('#^.*?servers/123/?#', '', $request->getUri()->getPath());
-        $data = null;
-        if ($method === 'GET' && $path === 'sites') {
-            $data = $this->siteDeleted ? [] : [['id' => 55, 'domain' => 'app.example.test']];
-        } elseif ($method === 'GET' && $path === 'databases') {
-            $data = array_map(static fn (int $id, array $row): array => ['id' => $id, 'name' => $row[0], 'site' => ['id' => $row[1]]], array_keys($this->databases), $this->databases);
-        } elseif ($path === 'sites/55') {
-            if ($method === 'DELETE') {
-                $this->siteDeleted = true;
+        /** @var list<string> */
+        public array $calls = [];
 
-                return $this->json(['message' => 'Site deleted']);
+        public bool $siteDeleted = false;
+
+        public function __construct()
+        {
+            $this->environment = "DB_HOST=127.0.0.1\nDB_DATABASE=main\nDB_USERNAME=api\nDB_PASSWORD=secret\n"
+                .'SHIPPERCLI_OWNERSHIP='.hash('sha256', json_encode(['api', 'production'], JSON_THROW_ON_ERROR));
+            foreach (['main', 'old', 'elsewhere'] as $name) {
+                $this->environment .= "\n".self::key($name).'=created:'.hash('sha256', json_encode(['api', 'production', $name], JSON_THROW_ON_ERROR));
             }
-            $data = ['id' => 55, 'domain' => 'app.example.test', 'status' => 'active'];
-        } elseif ($path === 'sites/55/env') {
-            if ($method !== 'GET') {
-                $this->environment = json_decode((string) $request->getBody(), true)['content'];
-            }
-            $data = ['content' => $this->environment];
-        } elseif ($path === 'sites/55/deploy') {
-            $this->calls[] = 'deploy';
-
-            return $this->json(['message' => 'Deployment has been started']);
-        } elseif ($method === 'DELETE' && preg_match('#^databases/(\d+)$#', $path, $matches) === 1) {
-            $this->calls[] = 'delete '.$this->databases[(int) $matches[1]][0];
-            unset($this->databases[(int) $matches[1]]);
-
-            return \GuzzleHttp\Promise\Create::promiseFor(new \GuzzleHttp\Psr7\Response(200));
-        } elseif ($path === '') {
-            $data = ['id' => 123, 'status' => 'active'];
         }
 
-        return $this->json(['data' => $data ?? [], 'meta' => ['last_page' => 1]]);
-    }
+        public static function key(string $name): string
+        {
+            return 'SHIPPERCLI_DATABASE_'.strtoupper(substr(hash('sha256', $name), 0, 24));
+        }
 
-    private function json(array $body): \GuzzleHttp\Promise\PromiseInterface
-    {
-        return \GuzzleHttp\Promise\Create::promiseFor(new \GuzzleHttp\Psr7\Response(200, [], json_encode($body, JSON_THROW_ON_ERROR)));
-    }
+        public function __invoke(\Psr\Http\Message\RequestInterface $request): \GuzzleHttp\Promise\PromiseInterface
+        {
+            $method = $request->getMethod();
+            $path = (string) preg_replace('#^.*?servers/123/?#', '', $request->getUri()->getPath());
+            $data = null;
+            if ($method === 'GET' && $path === 'sites') {
+                $data = $this->siteDeleted ? [] : [['id' => 55, 'domain' => 'app.example.test']];
+            } elseif ($method === 'GET' && $path === 'databases') {
+                $data = array_map(static fn (int $id, array $row): array => ['id' => $id, 'name' => $row[0], 'site' => ['id' => $row[1]]], array_keys($this->databases), $this->databases);
+            } elseif ($path === 'sites/55') {
+                if ($method === 'DELETE') {
+                    $this->siteDeleted = true;
+
+                    return $this->json(['message' => 'Site deleted']);
+                }
+                $data = ['id' => 55, 'domain' => 'app.example.test', 'status' => 'active'];
+            } elseif ($path === 'sites/55/env') {
+                if ($method !== 'GET') {
+                    $this->environment = json_decode((string) $request->getBody(), true)['content'];
+                }
+                $data = ['content' => $this->environment];
+            } elseif ($path === 'sites/55/deploy') {
+                $this->calls[] = 'deploy';
+
+                return $this->json(['message' => 'Deployment has been started']);
+            } elseif ($method === 'DELETE' && preg_match('#^databases/(\d+)$#', $path, $matches) === 1) {
+                $this->calls[] = 'delete '.$this->databases[(int) $matches[1]][0];
+                unset($this->databases[(int) $matches[1]]);
+
+                return \GuzzleHttp\Promise\Create::promiseFor(new \GuzzleHttp\Psr7\Response(200));
+            } elseif ($path === '') {
+                $data = ['id' => 123, 'status' => 'active'];
+            }
+
+            return $this->json(['data' => $data ?? [], 'meta' => ['last_page' => 1]]);
+        }
+
+        private function json(array $body): \GuzzleHttp\Promise\PromiseInterface
+        {
+            return \GuzzleHttp\Promise\Create::promiseFor(new \GuzzleHttp\Psr7\Response(200, [], json_encode($body, JSON_THROW_ON_ERROR)));
+        }
+    };
 }
 
-function ploiReconciliationProvider(PloiReconciliationApi $api, bool $reconcile): PloiProvider
+function ploiReconciliationProvider(object $api, bool $reconcile): PloiProvider
 {
     $client = new \ShipperCli\ProviderPloi\PloiApiClient('token', new \GuzzleHttp\Client(['handler' => $api, 'base_uri' => 'https://ploi.io/api/']));
 
@@ -2034,7 +2037,7 @@ function ploiReconciliationProfile(): object
 }
 
 test('undeclared Shipper-created databases are deleted by apply only when opted in', function (bool $reconcile): void {
-    $api = new PloiReconciliationApi;
+    $api = ploiReconciliationApi();
     $provider = ploiReconciliationProvider($api, $reconcile);
     $project = ploiReconciliationProject();
     $profile = ploiReconciliationProfile();
@@ -2057,7 +2060,7 @@ test('undeclared Shipper-created databases are deleted by apply only when opted 
 })->with([false, true]);
 
 test('destroy deletes an undeclared database only when opted in', function (bool $reconcile): void {
-    $api = new PloiReconciliationApi;
+    $api = ploiReconciliationApi();
     $provider = ploiReconciliationProvider($api, $reconcile);
 
     expect($provider->destroy(ploiReconciliationProject(), ploiReconciliationProfile()))->toBe($reconcile)
