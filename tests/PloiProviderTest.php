@@ -1916,3 +1916,161 @@ test('apply refuses an unmanaged or differently scoped Ploi site before mutation
     expect($provider->apply($project, $profile))->toBeFalse()
         ->and($provider->getLastError())->toContain('matching Shipper ownership evidence is missing');
 })->with(['', 'APP_ENV=production', 'SHIPPERCLI_OWNERSHIP='.hash('sha256', json_encode(['other', 'preview'], JSON_THROW_ON_ERROR))]);
+
+/** An in-memory Ploi site 55 that owns "old" and "main", adopted "shared", next to databases it does not own. */
+final class PloiReconciliationApi
+{
+    /** @var array<int, array{string, int}> */
+    public array $databases = [1 => ['main', 55], 2 => ['old', 55], 3 => ['elsewhere', 56]];
+
+    public string $environment;
+
+    /** @var list<string> */
+    public array $calls = [];
+
+    public bool $siteDeleted = false;
+
+    public function __construct()
+    {
+        $this->environment = "DB_HOST=127.0.0.1\nDB_DATABASE=main\nDB_USERNAME=api\nDB_PASSWORD=secret\n"
+            .'SHIPPERCLI_OWNERSHIP='.hash('sha256', json_encode(['api', 'production'], JSON_THROW_ON_ERROR));
+        foreach (['main', 'old', 'elsewhere'] as $name) {
+            $this->environment .= "\n".self::key($name).'=created:'.hash('sha256', json_encode(['api', 'production', $name], JSON_THROW_ON_ERROR));
+        }
+    }
+
+    public static function key(string $name): string
+    {
+        return 'SHIPPERCLI_DATABASE_'.strtoupper(substr(hash('sha256', $name), 0, 24));
+    }
+
+    public function __invoke(\Psr\Http\Message\RequestInterface $request): \GuzzleHttp\Promise\PromiseInterface
+    {
+        $method = $request->getMethod();
+        $path = (string) preg_replace('#^.*?servers/123/?#', '', $request->getUri()->getPath());
+        $data = null;
+        if ($method === 'GET' && $path === 'sites') {
+            $data = $this->siteDeleted ? [] : [['id' => 55, 'domain' => 'app.example.test']];
+        } elseif ($method === 'GET' && $path === 'databases') {
+            $data = array_map(static fn (int $id, array $row): array => ['id' => $id, 'name' => $row[0], 'site' => ['id' => $row[1]]], array_keys($this->databases), $this->databases);
+        } elseif ($path === 'sites/55') {
+            if ($method === 'DELETE') {
+                $this->siteDeleted = true;
+
+                return $this->json(['message' => 'Site deleted']);
+            }
+            $data = ['id' => 55, 'domain' => 'app.example.test', 'status' => 'active'];
+        } elseif ($path === 'sites/55/env') {
+            if ($method !== 'GET') {
+                $this->environment = json_decode((string) $request->getBody(), true)['content'];
+            }
+            $data = ['content' => $this->environment];
+        } elseif ($path === 'sites/55/deploy') {
+            $this->calls[] = 'deploy';
+
+            return $this->json(['message' => 'Deployment has been started']);
+        } elseif ($method === 'DELETE' && preg_match('#^databases/(\d+)$#', $path, $matches) === 1) {
+            $this->calls[] = 'delete '.$this->databases[(int) $matches[1]][0];
+            unset($this->databases[(int) $matches[1]]);
+
+            return \GuzzleHttp\Promise\Create::promiseFor(new \GuzzleHttp\Psr7\Response(200));
+        } elseif ($path === '') {
+            $data = ['id' => 123, 'status' => 'active'];
+        }
+
+        return $this->json(['data' => $data ?? [], 'meta' => ['last_page' => 1]]);
+    }
+
+    private function json(array $body): \GuzzleHttp\Promise\PromiseInterface
+    {
+        return \GuzzleHttp\Promise\Create::promiseFor(new \GuzzleHttp\Psr7\Response(200, [], json_encode($body, JSON_THROW_ON_ERROR)));
+    }
+}
+
+function ploiReconciliationProvider(PloiReconciliationApi $api, bool $reconcile): PloiProvider
+{
+    $client = new \ShipperCli\ProviderPloi\PloiApiClient('token', new \GuzzleHttp\Client(['handler' => $api, 'base_uri' => 'https://ploi.io/api/']));
+
+    return new class($reconcile, $client) extends PloiProvider
+    {
+        public function __construct(bool $reconcile, private readonly Ploi $fakeClient)
+        {
+            parent::__construct(['api_key' => 'token', 'server_id' => '123', 'reconcile_databases' => $reconcile]);
+        }
+
+        protected function getClient(): Ploi { return $this->fakeClient; }
+
+        protected function resolveServerIdForProfile(object $project, object $profile, bool $createIfMissing = false): int { return 123; }
+
+        protected function applyWorkloads(object $project, object $profile): array { return ['success' => true, 'message' => 'ok']; }
+    };
+}
+
+function ploiReconciliationProject(): object
+{
+    return new class
+    {
+        public function name(): string { return 'api'; }
+        public function repository(): array { return ['provider' => 'github', 'name' => 'example/api']; }
+        public function databases(): array
+        {
+            return [new class
+            {
+                public function name(): string { return 'main'; }
+                public function user(): string { return 'api'; }
+            }];
+        }
+    };
+}
+
+function ploiReconciliationProfile(): object
+{
+    return new class
+    {
+        public function name(): string { return 'production'; }
+        public function branch(): string { return 'main'; }
+        public function get(string $key, mixed $default = null): mixed { return $key === 'domain' ? 'app.example.test' : $default; }
+    };
+}
+
+test('undeclared Shipper-created databases are deleted by apply only when opted in', function (bool $reconcile): void {
+    $api = new PloiReconciliationApi;
+    $provider = ploiReconciliationProvider($api, $reconcile);
+    $project = ploiReconciliationProject();
+    $profile = ploiReconciliationProfile();
+
+    $plan = $provider->plan($project, $profile);
+    expect(array_values(array_filter($plan['actions'], static fn (string $action): bool => str_contains($action, 'no longer declared'))))->toBe([$reconcile
+        ? 'Delete database and its data, no longer declared: old'
+        : 'Keep database, no longer declared: old (set reconcile_databases: true to delete it)']);
+    expect($api->calls)->toBe([]);
+
+    expect($provider->apply($project, $profile))->toBeTrue($provider->getLastError())
+        ->and($api->calls)->toBe($reconcile ? ['deploy', 'delete old'] : ['deploy'])
+        ->and(array_column($api->databases, 0))->toBe($reconcile ? ['main', 'elsewhere'] : ['main', 'old', 'elsewhere']);
+
+    // A database recreated by hand under the old name is not Shipper's to delete.
+    $api->databases[2] = ['old', 55];
+    $api->calls = [];
+    expect($provider->apply($project, $profile))->toBeTrue($provider->getLastError())
+        ->and($api->calls)->toBe(['deploy']);
+})->with([false, true]);
+
+test('destroy deletes an undeclared database only when opted in', function (bool $reconcile): void {
+    $api = new PloiReconciliationApi;
+    $provider = ploiReconciliationProvider($api, $reconcile);
+
+    expect($provider->destroy(ploiReconciliationProject(), ploiReconciliationProfile()))->toBe($reconcile)
+        ->and($api->calls)->toBe($reconcile ? ['delete main', 'delete old'] : [])
+        ->and($api->siteDeleted)->toBe($reconcile);
+    if (! $reconcile) {
+        expect($provider->getLastError())->toContain('old', 'reconcile_databases');
+    }
+})->with([false, true]);
+
+test('validation rejects a non-boolean reconcile_databases option', function (): void {
+    $provider = new PloiProvider(['api_key' => 'token', 'server_id' => '123', 'reconcile_databases' => 'yes']);
+
+    expect($provider->validate(ploiReconciliationProject(), ploiReconciliationProfile()))
+        ->toContain('Ploi reconcile_databases must be true or false');
+});

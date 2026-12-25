@@ -160,6 +160,24 @@ marked as created for that exact project/profile/name. Older installs without
 database lifecycle markers fail closed during destroy; review the database
 before recording the appropriate marker through Ploi.
 
+### Databases that are no longer declared
+
+A database that is removed from the configuration, or renamed, is kept with its
+data. Set `reconcile_databases: true` in the provider configuration to let apply
+delete it after a successful deployment:
+
+```yaml
+providers:
+  ploi:
+    reconcile_databases: true
+```
+
+`plan` lists every undeclared database and whether it is kept or deleted. Only
+databases that Shipper created for this exact project and profile qualify; adopted
+and unmarked databases are always kept. With the option enabled, destroy also deletes
+undeclared databases. Without it, destroy refuses to remove a site that still has
+one attached.
+
 ## Site ownership
 
 New deployments persist `SHIPPERCLI_OWNERSHIP` in the site's environment. Its
