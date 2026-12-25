@@ -76,6 +76,10 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             $errors[] = $exception->getMessage();
         }
 
+        if (\array_key_exists('reconcile_databases', $this->config) && ! \is_bool($this->config['reconcile_databases'])) {
+            $errors[] = 'Ploi reconcile_databases must be true or false';
+        }
+
         $apiKey = $this->config['api_key'] ?? null;
         if (! \is_string($apiKey) || $apiKey === '') {
             $errors[] = 'Ploi API key is required';
@@ -410,6 +414,8 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
                     return false;
                 }
 
+                $this->deleteUndeclaredDatabases($server, $siteId, $project, $profile);
+
                 return true;
             }
 
@@ -583,7 +589,8 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
                     }
                     $stateKey = $this->databaseOwnershipKey($dbName);
                     $scopeMarker = $this->databaseOwnershipMarker($project, $profile, $dbName);
-                    $storedState = $existing[$stateKey] ?? null;
+                    // Deleting an undeclared database leaves an empty marker behind.
+                    $storedState = ($existing[$stateKey] ?? '') === '' ? null : $existing[$stateKey];
                     if ($storedState !== null && ! \in_array($storedState, ['created:'.$scopeMarker, 'adopted:'.$scopeMarker], true)) {
                         $this->lastError = "Existing Ploi database {$dbName} has conflicting Shipper ownership evidence; review it before deployment.";
 
@@ -633,6 +640,57 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             }
         }
         return true;
+    }
+
+    private function reconcilesDatabases(): bool
+    {
+        return ($this->config['reconcile_databases'] ?? false) === true;
+    }
+
+    /**
+     * Databases that Shipper created for this site and that are no longer declared, as ID => name.
+     *
+     * @param array<int, object> $inventory
+     * @param array<string, string> $environment
+     * @return array<int, string>
+     */
+    private function undeclaredDatabases(array $inventory, array $environment, int $siteId, object $project, object $profile): array
+    {
+        $declared = \array_map(fn (object $database): string => $this->interpolateDatabaseName(
+            $this->databaseValue($database, 'name'),
+            $this->projectName($project),
+            $this->profileName($profile),
+        ), $this->projectDatabases($project));
+        $undeclared = [];
+        foreach ($inventory as $database) {
+            if (! \in_array($database->name, $declared, true)
+                && $this->positiveResourceId($database->site->id ?? null) === $siteId
+                && ($environment[$this->databaseOwnershipKey($database->name)] ?? null)
+                    === 'created:'.$this->databaseOwnershipMarker($project, $profile, $database->name)) {
+                $undeclared[(int) $database->id] = $database->name;
+            }
+        }
+
+        return $undeclared;
+    }
+
+    /** Runs after a successful deployment, when the application no longer uses the previous connection. */
+    private function deleteUndeclaredDatabases(object $server, int $siteId, object $project, object $profile): void
+    {
+        if (! $this->reconcilesDatabases()) {
+            return;
+        }
+        [, $environment] = $this->readSiteEnvironment($server->sites($siteId)->environment());
+        foreach ($this->undeclaredDatabases($this->databaseInventory($server->databases()), $environment, $siteId, $project, $profile) as $id => $name) {
+            try {
+                $this->deleteDatabaseAndVerify($server, $id, $name);
+                // A database created later under this name must not count as Shipper-created.
+                $this->generatedEnvironment[$this->databaseOwnershipKey($name)] = '';
+                $this->deliverDatabaseEnvironment($server, $siteId);
+            } catch (\Throwable $exception) {
+                throw new \RuntimeException("The deployment finished, but removing the undeclared Ploi database {$name} failed: ".$exception->getMessage(), previous: $exception);
+            }
+        }
     }
 
     /** @return array{string, array<string, string>} */
@@ -1965,10 +2023,21 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
             return false;
         }
 
+        if ($this->reconcilesDatabases()) {
+            try {
+                [, $values] = $this->readSiteEnvironment($server->sites($siteId)->environment());
+                $deletions += $this->undeclaredDatabases($databases, $values, $siteId, $project, $profile);
+            } catch (\Throwable $exception) {
+                $this->lastError = $exception->getMessage();
+
+                return false;
+            }
+        }
+
         foreach ($databases as $existingDatabase) {
             if (! isset($deletions[(int) $existingDatabase->id])
                 && ($removeServer || (string) ($existingDatabase->site->id ?? '') === (string) $siteId)) {
-                $this->lastError = 'Refusing Ploi cleanup because a database outside its ownership scope would be affected.';
+                $this->lastError = "Refusing Ploi cleanup because a database outside its ownership scope would be affected: {$existingDatabase->name}. If Shipper created it and it is no longer declared, set reconcile_databases: true to delete it.";
 
                 return false;
             }
@@ -2247,6 +2316,11 @@ class PloiProvider implements DeploymentLogsProviderInterface, DeploymentProvide
                 break;
             }
             if (! $exists) $actions[] = 'Create Ploi database: '.$name;
+        }
+        foreach ($this->undeclaredDatabases($inventory, $values, $siteId, $project, $profile) as $name) {
+            $actions[] = $this->reconcilesDatabases()
+                ? 'Delete database and its data, no longer declared: '.$name
+                : 'Keep database, no longer declared: '.$name.' (set reconcile_databases: true to delete it)';
         }
     }
 
